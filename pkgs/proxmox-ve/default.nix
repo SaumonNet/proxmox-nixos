@@ -49,7 +49,7 @@ buildEnv rec {
   meta = with lib; {
     description = "A complete, open-source server management platform for enterprise virtualization";
     homepage = "https://proxmox.com/proxmox-virtual-environment/";
-    license = licenses.AND (concatMap (pkg: toList pkg.meta.license) paths);
+    license = licenses.AND (concatMap (pkg: toList (pkg.meta.license or [ ])) paths);
     maintainers = with maintainers; [
       camillemndn
       julienmalka

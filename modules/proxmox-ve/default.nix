@@ -20,6 +20,7 @@ in
     ./ceph.nix
     ./bridges.nix
     ./cluster.nix
+    ./container.nix
     # ./firewall.nix
     # ./ha-manager.nix
     ./linstor.nix
@@ -67,11 +68,25 @@ in
       systemd.tmpfiles.rules = [
         "d /etc/network 0755 root root -"
         "f /etc/network/interfaces 0755 root root -"
+        # PVE's perl code hardcodes /sbin/ip (e.g. PVE::LXC::net_tap_plug,
+        # which runs on the host when a CT's veth is plugged); NixOS has no
+        # /sbin, so point it at the system profile's sbin.
+        "L+ /sbin - - - - /run/current-system/sw/sbin"
+        # PVE::Cmd runs string commands through perl's open3, which uses
+        # /bin/sh; NixOS has no /bin, so provide a managed symlink.
+        "L+ /bin/sh - - - - /run/current-system/sw/bin/sh"
       ];
 
       services.openssh = {
         enable = true;
-        settings.AcceptEnv = if lib.versionAtLeast pkgs.lib.version "26.05pre-git" then ["LANG" "LC_*"] else "LANG LC_*";
+        settings.AcceptEnv =
+          if lib.versionAtLeast pkgs.lib.version "26.05pre-git" then
+            [
+              "LANG"
+              "LC_*"
+            ]
+          else
+            "LANG LC_*";
       };
       programs.ssh.extraConfig = ''
         Host *
@@ -92,7 +107,33 @@ in
       };
       users.groups.www-data = { };
 
-      environment.systemPackages = [ cfg.package ];
+      # Subuid/subgid ranges for unprivileged LXC containers. PVE maps a CT's
+      # root (uid 0) into the invoking user's subuid/subgid range, and
+      # newuidmap/newgidmap refuse to run unless those ranges are declared for
+      # that user. Give root the standard 100000:65536 range so unprivileged CTs
+      # work out of the box; override users.users.root.subUidRanges/subGidRanges
+      # (or add ranges for other users) to change this.
+      users.users.root = {
+        subUidRanges = mkDefault [
+          {
+            count = 65536;
+            startUid = 100000;
+          }
+        ];
+        subGidRanges = mkDefault [
+          {
+            count = 65536;
+            startGid = 100000;
+          }
+        ];
+      };
+
+      # iproute2 provides /sbin/ip (via the /sbin symlink above), which
+      # PVE's perl code invokes by absolute path.
+      environment.systemPackages = [
+        cfg.package
+        pkgs.iproute2
+      ];
       environment.etc.issue.enable = false;
 
       networking.firewall = mkIf cfg.openFirewall {
